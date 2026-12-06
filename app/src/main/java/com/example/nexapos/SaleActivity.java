@@ -18,13 +18,19 @@ import android.widget.Toast;
 
 import androidx.appcompat.app.AppCompatActivity;
 
-import java.text.SimpleDateFormat;
-import java.util.Date;
-import java.util.Locale;
+import org.json.JSONException;
+
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.Map;
 
 public class SaleActivity extends AppCompatActivity {
 
     private static final int REQUEST_CUSTOMER = 101;
+
+    private final ArrayList<Product> products = new ArrayList<>();
+    private final ArrayList<String> productNames = new ArrayList<>();
+    private ArrayAdapter<String> productAdapter;
 
     private Spinner spProduct;
     private TextView tvPrice, tvStock, tvDiscount, tvCustomer, tvTotal;
@@ -50,20 +56,15 @@ public class SaleActivity extends AppCompatActivity {
         Button btnSelectCustomer = findViewById(R.id.btnSelectCustomer);
         Button btnComplete = findViewById(R.id.btnCompleteSale);
 
-        ArrayAdapter<String> productAdapter = new ArrayAdapter<>(this,
-                android.R.layout.simple_spinner_item, DataStore.getProductNames());
+        productAdapter = new ArrayAdapter<>(this,
+                android.R.layout.simple_spinner_item, productNames);
         productAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
         spProduct.setAdapter(productAdapter);
 
-        // When a product is selected, show its price and stock
         spProduct.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
             @Override
             public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
-                Product p = DataStore.findProduct(parent.getItemAtPosition(position).toString());
-                if (p != null) {
-                    tvPrice.setText(getString(R.string.money_format, p.getSalePrice()));
-                    tvStock.setText(getString(R.string.stock_available, p.getQuantity()));
-                }
+                showSelectedProduct();
                 showTotalPreview();
             }
 
@@ -71,7 +72,6 @@ public class SaleActivity extends AppCompatActivity {
             public void onNothingSelected(AdapterView<?> parent) { }
         });
 
-        // Discount value text and live total
         seekDiscount.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             @Override
             public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
@@ -86,7 +86,6 @@ public class SaleActivity extends AppCompatActivity {
             public void onStopTrackingTouch(SeekBar seekBar) { }
         });
 
-        // Live total while typing the quantity
         etQty.addTextChangedListener(new TextWatcher() {
             @Override
             public void beforeTextChanged(CharSequence s, int start, int count, int after) { }
@@ -109,6 +108,13 @@ public class SaleActivity extends AppCompatActivity {
         btnComplete.setOnClickListener(v -> completeSale());
     }
 
+    // Always reload, so a product added on the Products screen shows up here
+    @Override
+    protected void onResume() {
+        super.onResume();
+        loadProducts();
+    }
+
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
@@ -118,59 +124,87 @@ public class SaleActivity extends AppCompatActivity {
         }
     }
 
+    private void loadProducts() {
+        // Remember the selected product so the Spinner doesn't jump back to the first one
+        Object current = spProduct.getSelectedItem();
+        String keep = current == null ? null : current.toString();
+
+        ApiClient.get(this, "products.php", response -> {
+            try {
+                ArrayList<Product> loaded = Product.listFromJson(response);
+                products.clear();
+                products.addAll(loaded);
+
+                productNames.clear();
+                for (Product p : loaded) {
+                    productNames.add(p.getName());
+                }
+                productAdapter.notifyDataSetChanged();
+
+                int index = keep == null ? -1 : productNames.indexOf(keep);
+                if (index >= 0) {
+                    spProduct.setSelection(index);
+                }
+                showSelectedProduct();
+            } catch (JSONException e) {
+                Toast.makeText(this, R.string.msg_bad_response, Toast.LENGTH_SHORT).show();
+            }
+        });
+    }
+
+    private Product getSelectedProduct() {
+        int position = spProduct.getSelectedItemPosition();
+        if (position < 0 || position >= products.size()) {
+            return null;
+        }
+        return products.get(position);
+    }
+
+    private void showSelectedProduct() {
+        Product p = getSelectedProduct();
+        if (p == null) {
+            tvPrice.setText(R.string.money_zero);
+            tvStock.setText("");
+        } else {
+            tvPrice.setText(getString(R.string.money_format, p.getSalePrice()));
+            tvStock.setText(getString(R.string.stock_available, p.getQuantity()));
+        }
+    }
+
+    private int parseQuantity(String text) {
+        try {
+            return Integer.parseInt(text);
+        } catch (NumberFormatException e) {
+            return -1;
+        }
+    }
+
     private double calculateTotal(Product product, int qty, int discount) {
         double gross = qty * product.getSalePrice();
         return gross - (gross * discount / 100.0);
     }
 
     private void showTotalPreview() {
-        String qtyText = etQty.getText().toString().trim();
-        Product p = null;
-        if (spProduct.getSelectedItem() != null) {
-            p = DataStore.findProduct(spProduct.getSelectedItem().toString());
-        }
-
-        if (p == null || qtyText.isEmpty()) {
+        Product p = getSelectedProduct();
+        int qty = parseQuantity(etQty.getText().toString().trim());
+        if (p == null || qty <= 0) {
             tvTotal.setText(R.string.money_zero);
             return;
         }
-
-        try {
-            int qty = Integer.parseInt(qtyText);
-            double total = calculateTotal(p, qty, seekDiscount.getProgress());
-            tvTotal.setText(getString(R.string.money_format, total));
-        } catch (NumberFormatException e) {
-            tvTotal.setText(R.string.money_zero);
-        }
+        double total = calculateTotal(p, qty, seekDiscount.getProgress());
+        tvTotal.setText(getString(R.string.money_format, total));
     }
 
     private void completeSale() {
-        if (spProduct.getSelectedItem() == null) {
-            Toast.makeText(this, R.string.msg_select_product, Toast.LENGTH_SHORT).show();
-            return;
-        }
-
-        String qtyText = etQty.getText().toString().trim();
-        if (qtyText.isEmpty()) {
-            Toast.makeText(this, R.string.msg_enter_quantity, Toast.LENGTH_SHORT).show();
-            return;
-        }
-
-        int qty;
-        try {
-            qty = Integer.parseInt(qtyText);
-        } catch (NumberFormatException e) {
-            Toast.makeText(this, R.string.msg_enter_quantity, Toast.LENGTH_SHORT).show();
-            return;
-        }
-        if (qty <= 0) {
-            Toast.makeText(this, R.string.msg_enter_quantity, Toast.LENGTH_SHORT).show();
-            return;
-        }
-
-        Product product = DataStore.findProduct(spProduct.getSelectedItem().toString());
+        Product product = getSelectedProduct();
         if (product == null) {
             Toast.makeText(this, R.string.msg_select_product, Toast.LENGTH_SHORT).show();
+            return;
+        }
+
+        int qty = parseQuantity(etQty.getText().toString().trim());
+        if (qty <= 0) {
+            Toast.makeText(this, R.string.msg_enter_quantity, Toast.LENGTH_SHORT).show();
             return;
         }
 
@@ -182,25 +216,29 @@ public class SaleActivity extends AppCompatActivity {
         int discount = seekDiscount.getProgress();
         double total = calculateTotal(product, qty, discount);
 
-        RadioButton selectedPayment = findViewById(rgPayment.getCheckedRadioButtonId());
-        String payment = selectedPayment.getText().toString();
-
+        RadioButton payment = findViewById(rgPayment.getCheckedRadioButtonId());
         String customer = selectedCustomer.isEmpty()
                 ? getString(R.string.walk_in) : selectedCustomer;
-        String dateTime = new SimpleDateFormat("dd MMM yyyy, hh:mm a", Locale.getDefault())
-                .format(new Date());
 
-        product.setQuantity(product.getQuantity() - qty);
-        DataStore.sales.add(new SaleRecord(product.getName(), customer, qty,
-                product.getSalePrice(), discount, total, payment, dateTime));
+        Map<String, String> params = new HashMap<>();
+        params.put("product_name", product.getName());
+        params.put("customer_name", customer);
+        params.put("quantity", String.valueOf(qty));
+        params.put("price", String.valueOf(product.getSalePrice()));
+        params.put("discount", String.valueOf(discount));
+        params.put("total", String.valueOf(total));
+        params.put("payment_method", payment.getText().toString());
 
-        // Reset the form for the next sale, then show the total that was just saved
-        etQty.setText("");
-        selectedCustomer = "";
-        tvCustomer.setText(R.string.customer_none);
-        tvStock.setText(getString(R.string.stock_available, product.getQuantity()));
         tvTotal.setText(getString(R.string.money_format, total));
 
-        Toast.makeText(this, R.string.msg_sale_done, Toast.LENGTH_SHORT).show();
+        ApiClient.post(this, "sales.php", params, response -> {
+            if (ApiClient.showReply(this, response)) {
+                etQty.setText("");
+                selectedCustomer = "";
+                tvCustomer.setText(R.string.customer_none);
+                tvTotal.setText(getString(R.string.money_format, total));
+                loadProducts();   // stock is now lower on the server
+            }
+        });
     }
 }

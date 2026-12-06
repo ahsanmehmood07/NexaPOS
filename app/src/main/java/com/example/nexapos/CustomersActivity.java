@@ -3,7 +3,6 @@ package com.example.nexapos;
 import android.content.Intent;
 import android.net.Uri;
 import android.os.Bundle;
-import android.view.LayoutInflater;
 import android.view.View;
 import android.widget.ArrayAdapter;
 import android.widget.Button;
@@ -11,14 +10,25 @@ import android.widget.EditText;
 import android.widget.ListView;
 import android.widget.RadioButton;
 import android.widget.RadioGroup;
+import android.widget.TextView;
 import android.widget.Toast;
 
 import androidx.appcompat.app.AppCompatActivity;
+
+import org.json.JSONException;
+
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.Map;
 
 public class CustomersActivity extends AppCompatActivity {
 
     private EditText etName, etPhone, etAddress;
     private RadioGroup rgType;
+    private ListView listCustomers;
+    private TextView tvEmpty;
+
+    private final ArrayList<Customer> customers = new ArrayList<>();
     private ArrayAdapter<Customer> adapter;
 
     @Override
@@ -29,27 +39,24 @@ public class CustomersActivity extends AppCompatActivity {
         // true when the Sale screen opened this screen to pick a customer
         boolean selectMode = getIntent().getBooleanExtra("select_mode", false);
 
-        ListView listCustomers = findViewById(R.id.listCustomers);
-        View form = LayoutInflater.from(this).inflate(R.layout.form_customer, listCustomers, false);
-        listCustomers.addHeaderView(form, null, false);
+        etName = findViewById(R.id.etCustomerName);
+        etPhone = findViewById(R.id.etPhone);
+        etAddress = findViewById(R.id.etAddress);
+        rgType = findViewById(R.id.rgType);
+        listCustomers = findViewById(R.id.listCustomers);
+        tvEmpty = findViewById(R.id.tvEmpty);
+        Button btnAdd = findViewById(R.id.btnAddCustomer);
+        Button btnClear = findViewById(R.id.btnClearCustomer);
 
-        etName = form.findViewById(R.id.etCustomerName);
-        etPhone = form.findViewById(R.id.etPhone);
-        etAddress = form.findViewById(R.id.etAddress);
-        rgType = form.findViewById(R.id.rgType);
-        Button btnAdd = form.findViewById(R.id.btnAddCustomer);
-        Button btnClear = form.findViewById(R.id.btnClearCustomer);
-
-        adapter = new ArrayAdapter<>(this, R.layout.row_text, R.id.tvRowText, DataStore.customers);
+        adapter = new ArrayAdapter<>(this, R.layout.row_text, R.id.tvRowText, customers);
         listCustomers.setAdapter(adapter);
 
         btnAdd.setOnClickListener(v -> addCustomer());
         btnClear.setOnClickListener(v -> clearFields());
 
         listCustomers.setOnItemClickListener((parent, view, position, id) -> {
-            int index = position - listCustomers.getHeaderViewsCount();
-            if (index < 0) return;
-            Customer c = DataStore.customers.get(index);
+            if (position >= customers.size()) return;
+            Customer c = customers.get(position);
 
             if (selectMode) {
                 Intent result = new Intent();
@@ -65,14 +72,33 @@ public class CustomersActivity extends AppCompatActivity {
 
         // Long press opens the phone dialer (implicit Intent)
         listCustomers.setOnItemLongClickListener((parent, view, position, id) -> {
-            int index = position - listCustomers.getHeaderViewsCount();
-            if (index >= 0 && index < DataStore.customers.size()) {
-                Customer c = DataStore.customers.get(index);
-                Intent dial = new Intent(Intent.ACTION_DIAL,
-                        Uri.parse("tel:" + Uri.encode(c.getPhone())));
-                startActivity(dial);
+            if (position < customers.size()) {
+                Customer c = customers.get(position);
+                startActivity(new Intent(Intent.ACTION_DIAL,
+                        Uri.parse("tel:" + Uri.encode(c.getPhone()))));
             }
             return true;
+        });
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        loadCustomers();
+    }
+
+    private void loadCustomers() {
+        ApiClient.get(this, "customers.php", response -> {
+            try {
+                ArrayList<Customer> loaded = Customer.listFromJson(response);
+                customers.clear();
+                customers.addAll(loaded);
+                adapter.notifyDataSetChanged();
+                ListHelper.fitHeight(listCustomers);
+                tvEmpty.setVisibility(customers.isEmpty() ? View.VISIBLE : View.GONE);
+            } catch (JSONException e) {
+                Toast.makeText(this, R.string.msg_bad_response, Toast.LENGTH_SHORT).show();
+            }
         });
     }
 
@@ -86,13 +112,20 @@ public class CustomersActivity extends AppCompatActivity {
             return;
         }
 
-        RadioButton selected = rgType.findViewById(rgType.getCheckedRadioButtonId());
-        String type = selected.getText().toString();
+        RadioButton selected = findViewById(rgType.getCheckedRadioButtonId());
 
-        DataStore.customers.add(new Customer(name, phone, address, type));
-        adapter.notifyDataSetChanged();
-        clearFields();
-        Toast.makeText(this, R.string.msg_customer_added, Toast.LENGTH_SHORT).show();
+        Map<String, String> params = new HashMap<>();
+        params.put("name", name);
+        params.put("phone", phone);
+        params.put("address", address);
+        params.put("type", selected.getText().toString());
+
+        ApiClient.post(this, "customers.php", params, response -> {
+            if (ApiClient.showReply(this, response)) {
+                clearFields();
+                loadCustomers();
+            }
+        });
     }
 
     private void clearFields() {

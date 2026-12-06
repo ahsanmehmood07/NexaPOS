@@ -99,4 +99,9 @@
         <item>Purchase Report</item>
         <item>Stock Report</item>
     </string-array>
+    <string name="api_base_url">http://192.168.100.10/nexapos/</string>
+    <string name="msg_no_server">Cannot connect to server</string>
+    <string name="msg_bad_response">Unexpected reply from server</string>
+    <string name="empty_products">No products yet. Add your first one above.</string>
+    <string name="empty_customers">No customers yet. Add your first one above.</string>
 </resources>

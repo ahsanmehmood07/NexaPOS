@@ -1,22 +1,32 @@
 package com.example.nexapos;
 
 import android.os.Bundle;
-import android.view.LayoutInflater;
 import android.view.View;
 import android.widget.Button;
 import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.ListView;
 import android.widget.Spinner;
+import android.widget.TextView;
 import android.widget.Toast;
 
 import androidx.appcompat.app.AppCompatActivity;
+
+import org.json.JSONException;
+
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.Map;
 
 public class ProductsActivity extends AppCompatActivity {
 
     private EditText etName, etSalePrice, etPurchasePrice, etQuantity;
     private Spinner spCategory;
     private CheckBox cbTaxable;
+    private ListView listProducts;
+    private TextView tvEmpty;
+
+    private final ArrayList<Product> products = new ArrayList<>();
     private ProductAdapter adapter;
 
     @Override
@@ -24,38 +34,60 @@ public class ProductsActivity extends AppCompatActivity {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_products);
 
-        ListView listProducts = findViewById(R.id.listProducts);
+        etName = findViewById(R.id.etProductName);
+        etSalePrice = findViewById(R.id.etSalePrice);
+        etPurchasePrice = findViewById(R.id.etPurchasePrice);
+        etQuantity = findViewById(R.id.etQuantity);
+        spCategory = findViewById(R.id.spCategory);
+        cbTaxable = findViewById(R.id.cbTaxable);
+        listProducts = findViewById(R.id.listProducts);
+        tvEmpty = findViewById(R.id.tvEmpty);
+        Button btnAdd = findViewById(R.id.btnAddProduct);
+        Button btnClear = findViewById(R.id.btnClearProduct);
 
-        // The form is placed at the top of the list as a header view
-        View form = LayoutInflater.from(this).inflate(R.layout.form_product, listProducts, false);
-        listProducts.addHeaderView(form, null, false);
-
-        etName = form.findViewById(R.id.etProductName);
-        etSalePrice = form.findViewById(R.id.etSalePrice);
-        etPurchasePrice = form.findViewById(R.id.etPurchasePrice);
-        etQuantity = form.findViewById(R.id.etQuantity);
-        spCategory = form.findViewById(R.id.spCategory);
-        cbTaxable = form.findViewById(R.id.cbTaxable);
-        Button btnAdd = form.findViewById(R.id.btnAddProduct);
-        Button btnClear = form.findViewById(R.id.btnClearProduct);
-
-        adapter = new ProductAdapter(this, DataStore.products);
+        adapter = new ProductAdapter(this, products);
         listProducts.setAdapter(adapter);
 
         btnAdd.setOnClickListener(v -> addProduct());
         btnClear.setOnClickListener(v -> clearFields());
 
-        // Long press removes the product. The header counts as position 0.
+        // Long press deletes the product on the server, then reloads the list
         listProducts.setOnItemLongClickListener((parent, view, position, id) -> {
-            int index = position - listProducts.getHeaderViewsCount();
-            if (index >= 0 && index < DataStore.products.size()) {
-                Product removed = DataStore.products.remove(index);
-                adapter.notifyDataSetChanged();
-                Toast.makeText(this,
-                        getString(R.string.msg_product_deleted, removed.getName()),
-                        Toast.LENGTH_SHORT).show();
+            if (position < products.size()) {
+                Product p = products.get(position);
+                Map<String, String> params = new HashMap<>();
+                params.put("action", "delete");
+                params.put("id", String.valueOf(p.getId()));
+
+                ApiClient.post(this, "products.php", params, response -> {
+                    if (ApiClient.showReply(this, response)) {
+                        loadProducts();
+                    }
+                });
             }
             return true;
+        });
+    }
+
+    // Reload every time the screen comes back to the front
+    @Override
+    protected void onResume() {
+        super.onResume();
+        loadProducts();
+    }
+
+    private void loadProducts() {
+        ApiClient.get(this, "products.php", response -> {
+            try {
+                ArrayList<Product> loaded = Product.listFromJson(response);
+                products.clear();
+                products.addAll(loaded);
+                adapter.notifyDataSetChanged();
+                ListHelper.fitHeight(listProducts);
+                tvEmpty.setVisibility(products.isEmpty() ? View.VISIBLE : View.GONE);
+            } catch (JSONException e) {
+                Toast.makeText(this, R.string.msg_bad_response, Toast.LENGTH_SHORT).show();
+            }
         });
     }
 
@@ -71,24 +103,26 @@ public class ProductsActivity extends AppCompatActivity {
             return;
         }
 
-        if (DataStore.findProduct(name) != null) {
-            Toast.makeText(this, R.string.msg_product_exists, Toast.LENGTH_SHORT).show();
-            return;
-        }
-
         try {
             double salePrice = Double.parseDouble(salePriceText);
             double purchasePrice = Double.parseDouble(purchasePriceText);
             int quantity = Integer.parseInt(quantityText);
-            String category = spCategory.getSelectedItem().toString();
 
-            Product product = new Product(name, category, salePrice,
-                    purchasePrice, quantity, cbTaxable.isChecked());
-            DataStore.products.add(product);
+            Map<String, String> params = new HashMap<>();
+            params.put("action", "add");
+            params.put("name", name);
+            params.put("category", spCategory.getSelectedItem().toString());
+            params.put("sale_price", String.valueOf(salePrice));
+            params.put("purchase_price", String.valueOf(purchasePrice));
+            params.put("quantity", String.valueOf(quantity));
+            params.put("taxable", String.valueOf(cbTaxable.isChecked()));
 
-            adapter.notifyDataSetChanged();
-            clearFields();
-            Toast.makeText(this, R.string.msg_product_added, Toast.LENGTH_SHORT).show();
+            ApiClient.post(this, "products.php", params, response -> {
+                if (ApiClient.showReply(this, response)) {
+                    clearFields();
+                    loadProducts();
+                }
+            });
         } catch (NumberFormatException e) {
             Toast.makeText(this, R.string.msg_fill_all, Toast.LENGTH_SHORT).show();
         }

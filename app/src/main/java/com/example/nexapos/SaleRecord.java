@@ -1,5 +1,10 @@
 package com.example.nexapos;
 
+import org.json.JSONArray;
+import org.json.JSONException;
+import org.json.JSONObject;
+
+import java.util.ArrayList;
 import java.util.Locale;
 
 public class SaleRecord {
@@ -32,6 +37,27 @@ public class SaleRecord {
     public double getTotal() { return total; }
     public String getPaymentMethod() { return paymentMethod; }
     public String getDateTime() { return dateTime; }
+
+    public static SaleRecord fromJson(JSONObject o) throws JSONException {
+        return new SaleRecord(
+                o.getString("product_name"),
+                o.optString("customer_name"),
+                o.getInt("quantity"),
+                o.getDouble("price"),
+                o.optInt("discount", 0),
+                o.getDouble("total"),
+                o.optString("payment_method"),
+                o.optString("date_time"));
+    }
+
+    public static ArrayList<SaleRecord> listFromJson(String text) throws JSONException {
+        ArrayList<SaleRecord> list = new ArrayList<>();
+        JSONArray array = new JSONArray(text);
+        for (int i = 0; i < array.length(); i++) {
+            list.add(fromJson(array.getJSONObject(i)));
+        }
+        return list;
+    }
 
     @Override
     public String toString() {

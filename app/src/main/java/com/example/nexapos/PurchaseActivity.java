@@ -13,11 +13,17 @@ import android.widget.ToggleButton;
 
 import androidx.appcompat.app.AppCompatActivity;
 
-import java.text.SimpleDateFormat;
-import java.util.Date;
-import java.util.Locale;
+import org.json.JSONException;
+
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.Map;
 
 public class PurchaseActivity extends AppCompatActivity {
+
+    private final ArrayList<Product> products = new ArrayList<>();
+    private final ArrayList<String> productNames = new ArrayList<>();
+    private ArrayAdapter<String> productAdapter;
 
     private Spinner spProduct;
     private EditText etPrice, etQty;
@@ -36,19 +42,15 @@ public class PurchaseActivity extends AppCompatActivity {
         tvTotal = findViewById(R.id.tvTotal);
         Button btnComplete = findViewById(R.id.btnCompletePurchase);
 
-        ArrayAdapter<String> productAdapter = new ArrayAdapter<>(this,
-                android.R.layout.simple_spinner_item, DataStore.getProductNames());
+        productAdapter = new ArrayAdapter<>(this,
+                android.R.layout.simple_spinner_item, productNames);
         productAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
         spProduct.setAdapter(productAdapter);
 
-        // Pre-fill the current purchase price of the selected product
         spProduct.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
             @Override
             public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
-                Product p = DataStore.findProduct(parent.getItemAtPosition(position).toString());
-                if (p != null) {
-                    etPrice.setText(String.valueOf(p.getPurchasePrice()));
-                }
+                showSelectedProduct();
             }
 
             @Override
@@ -58,8 +60,60 @@ public class PurchaseActivity extends AppCompatActivity {
         btnComplete.setOnClickListener(v -> completePurchase());
     }
 
+    @Override
+    protected void onResume() {
+        super.onResume();
+        loadProducts();
+    }
+
+    private void loadProducts() {
+        Object current = spProduct.getSelectedItem();
+        String keep = current == null ? null : current.toString();
+
+        ApiClient.get(this, "products.php", response -> {
+            try {
+                ArrayList<Product> loaded = Product.listFromJson(response);
+                products.clear();
+                products.addAll(loaded);
+
+                productNames.clear();
+                for (Product p : loaded) {
+                    productNames.add(p.getName());
+                }
+                productAdapter.notifyDataSetChanged();
+
+                int index = keep == null ? -1 : productNames.indexOf(keep);
+                if (index >= 0) {
+                    spProduct.setSelection(index);
+                }
+                showSelectedProduct();
+            } catch (JSONException e) {
+                Toast.makeText(this, R.string.msg_bad_response, Toast.LENGTH_SHORT).show();
+            }
+        });
+    }
+
+    private Product getSelectedProduct() {
+        int position = spProduct.getSelectedItemPosition();
+        if (position < 0 || position >= products.size()) {
+            return null;
+        }
+        return products.get(position);
+    }
+
+    // Pre-fill the product's current purchase price
+    private void showSelectedProduct() {
+        Product p = getSelectedProduct();
+        if (p == null) {
+            etPrice.setText("");
+        } else {
+            etPrice.setText(String.valueOf(p.getPurchasePrice()));
+        }
+    }
+
     private void completePurchase() {
-        if (spProduct.getSelectedItem() == null) {
+        Product product = getSelectedProduct();
+        if (product == null) {
             Toast.makeText(this, R.string.msg_select_product, Toast.LENGTH_SHORT).show();
             return;
         }
@@ -79,27 +133,27 @@ public class PurchaseActivity extends AppCompatActivity {
                 return;
             }
 
-            Product product = DataStore.findProduct(spProduct.getSelectedItem().toString());
-            if (product == null) {
-                Toast.makeText(this, R.string.msg_select_product, Toast.LENGTH_SHORT).show();
-                return;
-            }
-
             double total = qty * price;
             String status = tbStatus.isChecked()
                     ? getString(R.string.status_paid)
                     : getString(R.string.status_unpaid);
-            String dateTime = new SimpleDateFormat("dd MMM yyyy, hh:mm a", Locale.getDefault())
-                    .format(new Date());
 
-            product.setQuantity(product.getQuantity() + qty);
-            product.setPurchasePrice(price);
-            DataStore.purchases.add(new PurchaseRecord(product.getName(), qty, price,
-                    total, status, dateTime));
+            Map<String, String> params = new HashMap<>();
+            params.put("product_name", product.getName());
+            params.put("quantity", String.valueOf(qty));
+            params.put("price", String.valueOf(price));
+            params.put("total", String.valueOf(total));
+            params.put("payment_status", status);
 
             tvTotal.setText(getString(R.string.money_format, total));
-            etQty.setText("");
-            Toast.makeText(this, R.string.msg_purchase_done, Toast.LENGTH_SHORT).show();
+
+            ApiClient.post(this, "purchases.php", params, response -> {
+                if (ApiClient.showReply(this, response)) {
+                    etQty.setText("");
+                    tvTotal.setText(getString(R.string.money_format, total));
+                    loadProducts();   // stock and purchase price changed on the server
+                }
+            });
         } catch (NumberFormatException e) {
             Toast.makeText(this, R.string.msg_fill_all, Toast.LENGTH_SHORT).show();
         }
